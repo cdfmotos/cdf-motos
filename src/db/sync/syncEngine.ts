@@ -144,8 +144,11 @@ class SyncEngine {
               const newId = (data as any).id;
 
               await dexieTabla.delete(oldId);
+              // La fila devuelta por Supabase manda: trae los valores
+              // calculados por triggers (p. ej. saldos y numero_recaudo).
               await dexieTabla.put({
                 ...record,
+                ...(data as Record<string, unknown>),
                 id: newId,
                 _sync_status: 'synced',
               });
