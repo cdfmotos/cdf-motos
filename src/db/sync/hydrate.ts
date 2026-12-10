@@ -96,30 +96,44 @@ async function hidratarRecaudo() {
     .toISOString()
     .split('T')[0];
 
-  const { data, error } = await supabase
-    .from('recaudo')
-    .select('*')
-    .gte('fecha_recaudo', fechaStr)
-    .order('fecha_recaudo', {
-      ascending: false,
-    });
+  // PostgREST limita cada respuesta a 1000 filas (max_rows): sin paginar,
+  // solo llegaban los ~8 días más recientes y quedaban huecos permanentes en
+  // Dexie, lo que descuadraba los saldos calculados localmente.
+  const PAGE_SIZE = 1000;
+  let desde = 0;
+  let totalInsertados = 0;
 
-  if (error) {
-    throw new Error(`Error en recaudo: ${error.message}`);
+  while (true) {
+    const { data, error } = await supabase
+      .from('recaudo')
+      .select('*')
+      .gte('fecha_recaudo', fechaStr)
+      .order('fecha_recaudo', { ascending: false })
+      .order('id', { ascending: false })
+      .range(desde, desde + PAGE_SIZE - 1);
+
+    if (error) {
+      throw new Error(`Error en recaudo: ${error.message}`);
+    }
+
+    if (!data || data.length === 0) break;
+
+    const recaudos: SyncRow[] = data.map(
+      (row: SupabaseRow) => ({
+        ...row,
+        _sync_status: 'synced',
+      })
+    );
+
+    await db.recaudo.bulkPut(recaudos as any[]);
+
+    totalInsertados += data.length;
+    console.log(`[Hydrate] recaudo: ${totalInsertados} registros cargados`);
+
+    if (data.length < PAGE_SIZE) break;
+
+    desde += PAGE_SIZE;
   }
-
-  if (!data || data.length === 0) {
-    return;
-  }
-
-  const recaudos: SyncRow[] = data.map(
-    (row: SupabaseRow) => ({
-      ...row,
-      _sync_status: 'synced',
-    })
-  );
-
-  await db.recaudo.bulkPut(recaudos as any[]);
 }
 
 export async function hidratarDB() {
